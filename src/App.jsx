@@ -8,11 +8,13 @@ import Project from "./Components/HomePage/Project";
 import AboutMe from "./Components/HomePage/AboutMe";
 import Experience from "./Experience";
 import OnGoing from "./Components/Projects/OnGoing";
+import CyberQuest from "./Components/GameSection/CyberQuest";
 
 function App() {
   return (
     <Routes>
       <Route path="/" element={<FirstPage />} />
+      <Route path="/game" element={<CyberQuest />} />
       <Route path="/home" element={<Home />} />
       <Route path="/contact" element={<ContactPage />} />
       <Route path="/projects" element={<Project />} />
