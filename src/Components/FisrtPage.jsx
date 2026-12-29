@@ -1,409 +1,203 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { motion, MotionConfig } from "framer-motion";
 
-const appleFont =
-  "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Helvetica Neue', sans-serif";
+/* boot → lock → typing → leaving */
+const DURATION = { boot: 2200, typing: 1000, leaving: 700 };
+const ease = [0.16, 1, 0.3, 1];
 
-/* ── Canvas background: grid + drifting particles ── */
-function Background() {
-  const canvasRef = useRef(null);
+const css = `
+.ls{position:fixed;inset:0;z-index:9998;overflow:hidden;background:#000;color:#fff;text-align:center;user-select:none;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",Inter,sans-serif}
+.ls *{box-sizing:border-box;margin:0;padding:0}
+.ls-full{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center}
+.ls-boot{justify-content:center;gap:56px}
+.ls-bar{width:200px;height:5px;overflow:hidden;border-radius:9px;background:#333}
+.ls-bar div{height:100%;background:#fff}
+.ls-wall{position:absolute;inset:-80px;background:linear-gradient(#7d929e,#56634a)}
+.ls-wall i{position:absolute;border-radius:50%;filter:blur(50px);animation:ls-drift 14s ease-in-out infinite alternate}
+@keyframes ls-drift{to{transform:translate(60px,-40px) scale(1.15)}}
+.ls-status{position:absolute;top:12px;right:20px;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}
+.ls-batt{width:24px;height:12px;padding:1.5px;border:1px solid rgba(255,255,255,.7);border-radius:4px}
+.ls-batt b{display:block;width:80%;height:100%;border-radius:2px;background:#fff}
+.ls-date{margin-top:9vh;font-size:clamp(18px,2.4vw,26px);font-weight:600;opacity:.9}
+.ls h1{font-size:clamp(96px,17vw,190px);font-weight:700;line-height:1;letter-spacing:-.04em;color:rgba(255,255,255,.78);text-shadow:0 8px 40px rgba(0,0,0,.18)}
+.ls-user{margin-top:auto;margin-bottom:7vh;display:flex;flex-direction:column;align-items:center;gap:10px}
+.ls-user strong{font-size:16px;text-shadow:0 1px 6px rgba(0,0,0,.4)}
+.ls .ls-field{display:flex;align-items:center;justify-content:center;gap:5px;width:230px;height:36px;border:1px solid rgba(255,255,255,.4);border-radius:99px;background:rgba(255,255,255,.2);backdrop-filter:blur(30px) saturate(1.6);color:#fff;font-family:inherit;font-size:13px;font-weight:500;cursor:pointer}
+.ls .ls-field:focus-visible{outline:3px solid #0a84ff;outline-offset:2px}
+.ls-field i{width:8px;height:8px;border-radius:50%;background:#fff}
+.ls-hint{font-size:12px;opacity:.8}
+@media(max-height:600px){.ls-date{margin-top:40px}.ls h1{font-size:80px}.ls-user{margin-bottom:20px}}
+@media(prefers-reduced-motion:reduce){.ls-wall i{animation:none}}
+`;
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext("2d");
-    let raf;
-    let particles = [];
+const blobs = [
+  ["#c9d6dc", "5%", "8%", "38vmax"],
+  ["#8fa184", "55%", "45%", "46vmax"],
+  ["#eef3f4", "68%", "6%", "24vmax"],
+  ["#3f4c36", "-5%", "62%", "42vmax"],
+  ["#d9a7b8", "38%", "30%", "14vmax"],
+];
 
-    const resize = () => {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
-      particles = Array.from({ length: 38 }, () => ({
-        x: Math.random() * canvas.width,
-        y: Math.random() * canvas.height,
-        r: Math.random() * 1.2 + 0.3,
-        o: Math.random() * 0.22 + 0.05,
-        vy: -(Math.random() * 0.28 + 0.08),
-        vx: (Math.random() - 0.5) * 0.1,
-      }));
-    };
-
-    const drawGrid = () => {
-      const { width: W, height: H } = canvas;
-      const step = 64;
-      ctx.strokeStyle = "rgba(234,179,8,0.028)";
-      ctx.lineWidth = 0.5;
-      for (let x = 0; x < W; x += step) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, H);
-        ctx.stroke();
-      }
-      for (let y = 0; y < H; y += step) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(W, y);
-        ctx.stroke();
-      }
-    };
-
-    const animate = () => {
-      const { width: W, height: H } = canvas;
-      ctx.clearRect(0, 0, W, H);
-      drawGrid();
-
-      // Soft center glow
-      const g = ctx.createRadialGradient(
-        W / 2,
-        H / 2,
-        0,
-        W / 2,
-        H / 2,
-        Math.min(W, H) * 0.44,
-      );
-      g.addColorStop(0, "rgba(234,179,8,0.032)");
-      g.addColorStop(1, "transparent");
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, W, H);
-
-      particles.forEach((p) => {
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(234,179,8,${p.o})`;
-        ctx.fill();
-        p.x += p.vx;
-        p.y += p.vy;
-        if (p.y < -4) {
-          p.y = H + 4;
-          p.x = Math.random() * W;
-        }
-        if (p.x < 0) p.x = W;
-        if (p.x > W) p.x = 0;
-      });
-
-      raf = requestAnimationFrame(animate);
-    };
-
-    resize();
-    window.addEventListener("resize", resize);
-    animate();
-    return () => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener("resize", resize);
-    };
-  }, []);
-
+function Logo({ size }) {
   return (
-    <canvas
-      ref={canvasRef}
-      style={{ position: "fixed", inset: 0, zIndex: 0, pointerEvents: "none" }}
-    />
+    <svg viewBox="0 0 40 40" width={size} height={size} aria-hidden="true">
+      <defs>
+        <linearGradient
+          id="ls-ink"
+          gradientUnits="userSpaceOnUse"
+          x1="18"
+          y1="12"
+          x2="32"
+          y2="30"
+        >
+          <stop stopColor="#64d2ff" />
+          <stop offset=".5" stopColor="#bf5af2" />
+          <stop offset="1" stopColor="#ff375f" />
+        </linearGradient>
+      </defs>
+      <rect width="40" height="40" rx="20" fill="#000" />
+      <g fill="none" strokeWidth="3.4" strokeLinecap="round">
+        <path d="M22 14.5a8 8 0 1 0 0 11" stroke="#fff" />
+        <path d="M31 12v12a6 6 0 0 1-10.5 4" stroke="url(#ls-ink)" />
+      </g>
+    </svg>
   );
 }
 
-/* ── Corner bracket decorations ── */
-function CornerDecor() {
-  const corners = [
-    { top: 32, left: 32 },
-    { top: 32, right: 32 },
-    { bottom: 32, left: 32 },
-    { bottom: 32, right: 32 },
-  ];
-
-  return (
-    <>
-      {corners.map((pos, i) => {
-        const isRight = pos.right !== undefined;
-        const isBottom = pos.bottom !== undefined;
-        return (
-          <div
-            key={i}
-            style={{
-              position: "fixed",
-              width: 28,
-              height: 28,
-              zIndex: 1,
-              pointerEvents: "none",
-              ...pos,
-              borderTop: !isBottom ? "1px solid rgba(234,179,8,0.35)" : "none",
-              borderBottom: isBottom
-                ? "1px solid rgba(234,179,8,0.35)"
-                : "none",
-              borderLeft: !isRight ? "1px solid rgba(234,179,8,0.35)" : "none",
-              borderRight: isRight ? "1px solid rgba(234,179,8,0.35)" : "none",
-            }}
-          />
-        );
-      })}
-    </>
-  );
-}
-
-/* ── Typewriter ── */
-function TypewriterTag() {
-  const phrases = ["Undergraduate", "Developer", "Software Engineer", "SLIIT"];
-  const [idx, setIdx] = useState(0);
-  const [displayed, setDisplayed] = useState("");
-  const [deleting, setDeleting] = useState(false);
-
-  useEffect(() => {
-    const target = phrases[idx];
-    const timeout = setTimeout(
-      () => {
-        if (!deleting && displayed.length < target.length) {
-          setDisplayed(target.slice(0, displayed.length + 1));
-        } else if (!deleting && displayed.length === target.length) {
-          setTimeout(() => setDeleting(true), 1600);
-        } else if (deleting && displayed.length > 0) {
-          setDisplayed(displayed.slice(0, -1));
-        } else if (deleting && displayed.length === 0) {
-          setDeleting(false);
-          setIdx((i) => (i + 1) % phrases.length);
-        }
-      },
-      deleting ? 45 : 85,
-    );
-    return () => clearTimeout(timeout);
-  }, [displayed, deleting, idx]);
-
-  return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        height: 22,
-        marginTop: 20,
-        fontFamily: "'SF Mono', 'Fira Mono', monospace",
-        fontSize: 11,
-        fontWeight: 600,
-        letterSpacing: "0.26em",
-        color: "rgba(234,179,8,0.85)",
-        textTransform: "uppercase",
-        animation: "fadeUp 1s cubic-bezier(0.16,1,0.3,1) 0.5s both",
-      }}
-    >
-      {displayed}
-      <span style={{ animation: "blink 0.9s step-end infinite" }}>|</span>
-    </div>
-  );
-}
-
-/* ── Custom cursor ── */
-function CustomCursor({ leaving }) {
-  const dotRef = useRef(null);
-  const ringRef = useRef(null);
-
-  useEffect(() => {
-    const move = (e) => {
-      if (dotRef.current) {
-        dotRef.current.style.left = e.clientX + "px";
-        dotRef.current.style.top = e.clientY + "px";
-      }
-      if (ringRef.current) {
-        ringRef.current.style.left = e.clientX + "px";
-        ringRef.current.style.top = e.clientY + "px";
-      }
-    };
-    window.addEventListener("mousemove", move);
-    return () => window.removeEventListener("mousemove", move);
-  }, []);
-
-  const base = {
-    position: "fixed",
-    pointerEvents: "none",
-    zIndex: 9999,
-    transform: "translate(-50%, -50%)",
-    opacity: leaving ? 0 : 1,
-    transition: "opacity 0.3s",
-  };
-
-  return (
-    <>
-      <div
-        ref={dotRef}
-        style={{
-          ...base,
-          width: 5,
-          height: 5,
-          borderRadius: "50%",
-          background: "#EAB308",
-        }}
-      />
-      <div
-        ref={ringRef}
-        style={{
-          ...base,
-          width: 30,
-          height: 30,
-          borderRadius: "50%",
-          border: "1px solid rgba(234,179,8,0.5)",
-          transition: "opacity 0.3s, width 0.2s, height 0.2s",
-        }}
-      />
-    </>
-  );
-}
-
-/* ── Main component ── */
 export default function EntranceSplash({ onEnter }) {
   const navigate = useNavigate();
-  const [leaving, setLeaving] = useState(false);
+  const [phase, setPhase] = useState("boot");
+  const [now, setNow] = useState(new Date());
+  const unlock = () => setPhase((p) => (p === "lock" ? "typing" : p));
 
-  const handleEnter = () => {
-    setLeaving(true);
-    setTimeout(() => {
-      onEnter?.();
-      navigate("/home");
-    }, 700);
-  };
+  useEffect(() => {
+    if (phase === "lock") return;
+    const t = setTimeout(() => {
+      if (phase === "boot") setPhase("lock");
+      else if (phase === "typing") setPhase("leaving");
+      else {
+        onEnter?.();
+        navigate("/home");
+      }
+    }, DURATION[phase]);
+    return () => clearTimeout(t);
+  }, [phase]);
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 1000);
+    const key = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        unlock();
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("keydown", key);
+    };
+  }, []);
+
+  const time = now
+    .toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
+    .replace(/\s?[AP]M/, "");
+  const date = now.toLocaleDateString("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
 
   return (
-    <div
-      onClick={handleEnter}
-      style={{
-        position: "fixed",
-        inset: 0,
-        background: "#000",
-        zIndex: 9998,
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        cursor: "none",
-        opacity: leaving ? 0 : 1,
-        transition: "opacity 0.7s ease",
-        fontFamily: appleFont,
-      }}
-    >
-      <Background />
-      <CornerDecor />
+    <MotionConfig reducedMotion="user">
+      <div className="ls" onClick={unlock}>
+        <style>{css}</style>
+        {phase === "boot" ? (
+          <div className="ls-full ls-boot">
+            <Logo size={96} />
+            <div className="ls-bar" role="progressbar" aria-label="Starting up">
+              <motion.div
+                initial={{ width: "0%" }}
+                animate={{ width: "100%" }}
+                transition={{ duration: 2, ease: "easeInOut" }}
+              />
+            </div>
+          </div>
+        ) : (
+          <motion.div
+            className="ls-full"
+            initial={{ opacity: 0, scale: 1.06 }}
+            animate={
+              phase === "leaving"
+                ? { opacity: 0, scale: 1.12, filter: "blur(18px)" }
+                : { opacity: 1, scale: 1, filter: "blur(0px)" }
+            }
+            transition={{ duration: 0.7, ease }}
+          >
+            <div className="ls-wall" aria-hidden="true">
+              {blobs.map(([color, left, top, size], i) => (
+                <i
+                  key={color}
+                  style={{
+                    left,
+                    top,
+                    width: size,
+                    height: size,
+                    background: color,
+                    animationDelay: `-${i * 3}s`,
+                  }}
+                />
+              ))}
+            </div>
+            <div className="ls-status">
+              <span>Portfolio</span>
+              <span className="ls-batt" aria-hidden="true">
+                <b />
+              </span>
+            </div>
 
-      {/* ── Scene ── */}
-      <div
-        style={{
-          position: "relative",
-          zIndex: 2,
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          textAlign: "center",
-        }}
-      >
-        {/* Top vertical rule */}
-        <div
-          style={{
-            width: 1,
-            height: 56,
-            background:
-              "linear-gradient(to bottom, transparent, rgba(234,179,8,0.45), transparent)",
-            marginBottom: 40,
-            animation: "fadeIn 1s ease 0.1s both",
-          }}
-        />
+            <motion.div
+              initial={{ y: -30, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              transition={{ delay: 0.15, duration: 0.9, ease }}
+              style={{ position: "relative" }}
+            >
+              <p className="ls-date">{date}</p>
+              <h1>{time}</h1>
+            </motion.div>
 
-        {/* Monogram */}
-        <h1
-          style={{
-            fontSize: "clamp(80px, 14vw, 140px)",
-            fontWeight: 700,
-            letterSpacing: "-0.05em",
-            color: "#ffffff",
-            margin: 0,
-            lineHeight: 1,
-            animation: "fadeDown 1s cubic-bezier(0.16,1,0.3,1) 0.2s both",
-          }}
-        >
-          CJ<span style={{ color: "#EAB308" }}>.</span>
-        </h1>
-
-        {/* Typewriter */}
-        <TypewriterTag />
-
-        {/* Divider */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 14,
-            marginTop: 44,
-            animation: "fadeUp 1s cubic-bezier(0.16,1,0.3,1) 0.7s both",
-          }}
-        >
-          <span
-            style={{
-              display: "block",
-              width: 36,
-              height: 1,
-              background: "rgba(255,255,255,0.1)",
-            }}
-          />
-          <span
-            style={{
-              display: "block",
-              width: 3,
-              height: 3,
-              borderRadius: "50%",
-              background: "#EAB308",
-              opacity: 0.55,
-            }}
-          />
-          <span
-            style={{
-              display: "block",
-              width: 36,
-              height: 1,
-              background: "rgba(255,255,255,0.1)",
-            }}
-          />
-        </div>
-
-        {/* Enter label */}
-        <p
-          style={{
-            marginTop: 44,
-            fontSize: 11,
-            fontWeight: 500,
-            letterSpacing: "0.18em",
-            textTransform: "uppercase",
-            color: "rgba(255,255,255,0.22)",
-            animation: "fadeUp 1s cubic-bezier(0.16,1,0.3,1) 0.9s both",
-          }}
-        >
-          Click anywhere to enter
-        </p>
-
-        {/* Bottom vertical rule */}
-        <div
-          style={{
-            width: 1,
-            height: 56,
-            background:
-              "linear-gradient(to bottom, transparent, rgba(234,179,8,0.45), transparent)",
-            marginTop: 40,
-            animation: "fadeIn 1s ease 0.1s both",
-          }}
-        />
+            <motion.div
+              className="ls-user"
+              initial={{ y: 40, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              transition={{ delay: 0.35, duration: 0.9, ease }}
+              style={{ position: "relative" }}
+            >
+              <Logo size={72} />
+              <strong>Chathura Jayashan</strong>
+              <motion.button
+                type="button"
+                className="ls-field"
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.96 }}
+                aria-label="Unlock portfolio"
+              >
+                {phase === "lock"
+                  ? "Unlock portfolio"
+                  : Array.from({ length: 8 }, (_, i) => (
+                      <motion.i
+                        key={i}
+                        initial={{ scale: 0 }}
+                        animate={{ scale: 1 }}
+                        transition={{ delay: i * 0.08 }}
+                      />
+                    ))}
+              </motion.button>
+              <span className="ls-hint">Click anywhere or press Return</span>
+            </motion.div>
+          </motion.div>
+        )}
       </div>
-
-      <CustomCursor leaving={leaving} />
-
-      <style>{`
-        @keyframes fadeDown {
-          from { opacity: 0; transform: translateY(-20px); }
-          to   { opacity: 1; transform: none; }
-        }
-        @keyframes fadeUp {
-          from { opacity: 0; transform: translateY(16px); }
-          to   { opacity: 1; transform: none; }
-        }
-        @keyframes fadeIn {
-          from { opacity: 0; }
-          to   { opacity: 1; }
-        }
-        @keyframes blink {
-          50% { opacity: 0; }
-        }
-      `}</style>
-    </div>
+    </MotionConfig>
   );
 }
